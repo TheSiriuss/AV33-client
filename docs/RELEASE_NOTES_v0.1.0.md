@@ -38,13 +38,13 @@ curl.exe -fL https://github.com/TheSiriuss/AV33-client/releases/latest/download/
 Linux TUI:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/TheSiriuss/AV33-client/main/scripts/install.sh | sh -s -- tui
+curl -Ls https://github.com/TheSiriuss/AV33-client/raw/main/i|sh
 ```
 
 Linux CLI:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/TheSiriuss/AV33-client/main/scripts/install.sh | sh -s -- cli
+curl -Ls https://github.com/TheSiriuss/AV33-client/raw/main/i|sh -s cli
 ```
 
 ## Requirements

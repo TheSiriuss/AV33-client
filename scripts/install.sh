@@ -50,7 +50,7 @@ download() {
   source_url=$1
   destination=$2
   if command -v curl >/dev/null 2>&1; then
-    curl -fL --retry 3 --connect-timeout 15 "$source_url" -o "$destination"
+    curl -fsSL --retry 3 --connect-timeout 15 "$source_url" -o "$destination"
   elif command -v wget >/dev/null 2>&1; then
     wget -O "$destination" "$source_url"
   else

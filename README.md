@@ -31,7 +31,7 @@ creates a system TUN interface.
 Install the interactive terminal client:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/TheSiriuss/AV33-client/main/scripts/install.sh | sh -s -- tui
+curl -Ls https://github.com/TheSiriuss/AV33-client/raw/main/i|sh
 ```
 
 Then run:
@@ -45,7 +45,7 @@ av33-tui
 Install only the plain command-line client:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/TheSiriuss/AV33-client/main/scripts/install.sh | sh -s -- cli
+curl -Ls https://github.com/TheSiriuss/AV33-client/raw/main/i|sh -s cli
 ```
 
 Then inspect the commands:
