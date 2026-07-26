@@ -24,7 +24,11 @@ func TestBuildArtifact(t *testing.T) {
 	}
 	for _, profile := range all {
 		t.Run(profile.ID, func(t *testing.T) {
-			artifact, err := BuildArtifact(profile, clientconfig.Options{MixedPort: 2080, TUN: true})
+			artifact, err := BuildArtifact(profile, clientconfig.Options{
+				MixedPort: 2080,
+				TUN:       true,
+				Platform:  "windows",
+			})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -126,6 +130,7 @@ func TestValidateXrayProfile(t *testing.T) {
 		XrayPath:  fakeBinary,
 		MixedPort: 2080,
 		TUN:       true,
+		Platform:  "windows",
 	})
 	if err != nil {
 		t.Fatal(err)
