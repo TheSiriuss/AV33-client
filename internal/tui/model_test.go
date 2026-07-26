@@ -45,7 +45,7 @@ func TestPreviewFitsWideTerminal(t *testing.T) {
 			t.Fatalf("preview missing %q", expected)
 		}
 	}
-	if !strings.Contains(view, "AV33-DEMO-DEMO-DEMO-DEMO-DEMO-DEMO") {
+	if !strings.Contains(view, "AV33-XXXX-XXXX-XXXX-XXXX-XXXX-XXXX") {
 		t.Fatal("wide preview does not show the complete invite key")
 	}
 }
@@ -62,7 +62,7 @@ func TestPreviewFitsCompactTerminal(t *testing.T) {
 			t.Fatalf("line %d width=%d exceeds compact terminal", index+1, width)
 		}
 	}
-	if !strings.Contains(view, "AV33-DEMO-DEMO-DEMO-DEMO-DEMO-DEMO") {
+	if !strings.Contains(view, "AV33-XXXX-XXXX-XXXX-XXXX-XXXX-XXXX") {
 		t.Fatal("compact preview does not show the complete invite key")
 	}
 }
@@ -188,6 +188,53 @@ func TestInviteKeyPasteStripsManualHyphens(t *testing.T) {
 	want := "AV33-AAAA-AAAA-AAAA-AAAA-AAAA-AAAA"
 	if got.keyInput.Value() != want {
 		t.Fatalf("pasted key=%q want %q", got.keyInput.Value(), want)
+	}
+}
+
+func TestInviteKeyBackspaceDeletesCharactersAcrossAutomaticHyphens(t *testing.T) {
+	model := NewModel(stubAPI{}, filepath.Join(t.TempDir(), "tui.json"))
+	model.setInviteKey("AV33-AAAA-AAAA")
+
+	for range 8 {
+		updated, _ := model.Update(tea.KeyPressMsg{Code: tea.KeyBackspace})
+		model = updated.(Model)
+	}
+	if got := model.keyInput.Value(); got != "" {
+		t.Fatalf("repeated backspace left %q, want empty input", got)
+	}
+}
+
+func TestInviteKeyBackspaceAtAutomaticHyphenDeletesPreviousSymbol(t *testing.T) {
+	model := NewModel(stubAPI{}, filepath.Join(t.TempDir(), "tui.json"))
+	model.setInviteKey("AV33-ABCDE")
+	model.keyInput.SetCursor(len("AV33-ABCD-"))
+
+	updated, _ := model.Update(tea.KeyPressMsg{Code: tea.KeyBackspace})
+	got := updated.(Model)
+
+	if value := got.keyInput.Value(); value != "AV33-ABCE" {
+		t.Fatalf("backspace at separator produced %q, want AV33-ABCE", value)
+	}
+}
+
+func TestInviteKeyCtrlVPastesClipboardContents(t *testing.T) {
+	original := readClipboard
+	readClipboard = func() (string, error) {
+		return "\r\nav33-aaaa-aaaa-aaaa-aaaa-aaaa-aaaa\n", nil
+	}
+	t.Cleanup(func() { readClipboard = original })
+
+	model := NewModel(stubAPI{}, filepath.Join(t.TempDir(), "tui.json"))
+	updated, command := model.Update(tea.KeyPressMsg{Code: 'v', Mod: tea.ModCtrl})
+	if command == nil {
+		t.Fatal("ctrl+v did not request clipboard contents")
+	}
+	updated, _ = updated.(Model).Update(command())
+	got := updated.(Model)
+
+	want := "AV33-AAAA-AAAA-AAAA-AAAA-AAAA-AAAA"
+	if got.keyInput.Value() != want {
+		t.Fatalf("ctrl+v pasted %q, want %q", got.keyInput.Value(), want)
 	}
 }
 

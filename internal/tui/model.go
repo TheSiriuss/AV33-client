@@ -16,6 +16,7 @@ import (
 	"charm.land/bubbles/v2/textinput"
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
+	"github.com/atotto/clipboard"
 )
 
 type focusArea int
@@ -82,6 +83,13 @@ type logsResult struct {
 	logs ClientLogs
 	err  error
 }
+
+type clipboardResult struct {
+	content string
+	err     error
+}
+
+var readClipboard = clipboard.ReadAll
 
 type refreshTick struct{}
 
@@ -168,7 +176,7 @@ func PreviewModel(width, height int) Model {
 	m.height = height
 	m.focus = focusServers
 	m.keyInput.Blur()
-	m.keyInput.SetValue("AV33-DEMO-DEMO-DEMO-DEMO-DEMO-DEMO")
+	m.keyInput.SetValue("AV33-XXXX-XXXX-XXXX-XXXX-XXXX-XXXX")
 	m.metrics = ServerMetrics{Up: true, PingMS: 42}
 	m.status = ClientStatus{}
 	m.notice = "Choose a location and protocol, then connect."
@@ -195,7 +203,7 @@ func PreviewLockedModel(width, height int) Model {
 	m.width = width
 	m.height = height
 	m.focus = focusKey
-	m.keyInput.SetValue("AV33-DEMO-DEMO-DEMO")
+	m.keyInput.SetValue("AV33-XXXX-XXXX-XXXX")
 	m.notice = ""
 	return m
 }
@@ -294,9 +302,21 @@ func (m Model) Update(message tea.Msg) (tea.Model, tea.Cmd) {
 			m.logs = msg.logs.Lines
 		}
 		return m, nil
+	case clipboardResult:
+		if m.focus != focusKey {
+			return m, nil
+		}
+		if msg.err != nil {
+			m.errorText = "Clipboard paste failed: " + msg.err.Error()
+			return m, nil
+		}
+		m.setInviteKey(msg.content)
+		m.errorText = ""
+		return m, nil
 	case tea.PasteMsg:
 		if m.focus == focusKey {
-			m.keyInput.SetValue(formatInviteKey(msg.Content))
+			m.setInviteKey(msg.Content)
+			m.errorText = ""
 			return m, nil
 		}
 	case tea.KeyPressMsg:
@@ -314,6 +334,14 @@ func (m Model) Update(message tea.Msg) (tea.Model, tea.Cmd) {
 				return m, nil
 			case "enter":
 				return m.beginJoin()
+			case "ctrl+v", "shift+insert":
+				return m, readClipboardCmd()
+			case "backspace", "ctrl+h":
+				m.deleteInviteBeforeCursor()
+				return m, nil
+			case "delete":
+				m.deleteInviteAtCursor()
+				return m, nil
 			}
 			pressed := msg.Key()
 			if key == "-" || pressed.Text == "-" || pressed.Code == '-' {
@@ -1087,26 +1115,126 @@ func enabledProfiles(profiles []Profile) []Profile {
 }
 
 func (m *Model) normalizeKeyInput() {
-	formatted := formatInviteKey(m.keyInput.Value())
+	value := m.keyInput.Value()
+	bodyCursor := inviteBodyCharsBefore(value, m.keyInput.Position())
+	formatted := formatInviteKey(value)
 	if formatted != m.keyInput.Value() {
 		m.keyInput.SetValue(formatted)
 	}
+	m.keyInput.SetCursor(inviteCursorPosition(formatted, bodyCursor))
+}
+
+func (m *Model) setInviteKey(value string) {
+	m.keyInput.SetValue(formatInviteKey(value))
+	m.keyInput.CursorEnd()
+}
+
+func (m *Model) deleteInviteBeforeCursor() {
+	value := m.keyInput.Value()
+	body := inviteBody(value)
+	before := inviteBodyCharsBefore(value, m.keyInput.Position())
+	if before <= 0 {
+		if body == "" {
+			m.keyInput.SetValue("")
+			m.keyInput.SetCursor(0)
+		}
+		return
+	}
+	runes := []rune(body)
+	runes = append(runes[:before-1], runes[before:]...)
+	formatted := formatInviteKey(string(runes))
+	m.keyInput.SetValue(formatted)
+	m.keyInput.SetCursor(inviteCursorPosition(formatted, before-1))
+}
+
+func (m *Model) deleteInviteAtCursor() {
+	value := m.keyInput.Value()
+	body := inviteBody(value)
+	at := inviteBodyCharsBefore(value, m.keyInput.Position())
+	runes := []rune(body)
+	if at < 0 || at >= len(runes) {
+		return
+	}
+	runes = append(runes[:at], runes[at+1:]...)
+	formatted := formatInviteKey(string(runes))
+	m.keyInput.SetValue(formatted)
+	m.keyInput.SetCursor(inviteCursorPosition(formatted, at))
+}
+
+func readClipboardCmd() tea.Cmd {
+	return func() tea.Msg {
+		content, err := readClipboard()
+		return clipboardResult{content: content, err: err}
+	}
+}
+
+func inviteBody(value string) string {
+	upper := strings.ToUpper(strings.TrimSpace(value))
+	var raw []rune
+	for _, r := range upper {
+		if r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' {
+			raw = append(raw, r)
+		}
+	}
+	body := string(raw)
+	if strings.HasPrefix(body, "AV33") {
+		body = body[4:]
+	}
+	if len(body) > 24 {
+		body = body[:24]
+	}
+	return body
+}
+
+func inviteBodyCharsBefore(value string, cursor int) int {
+	runes := []rune(value)
+	cursor = minInt(maxInt(cursor, 0), len(runes))
+	rawCount := 0
+	for _, r := range runes[:cursor] {
+		if r >= 'A' && r <= 'Z' || r >= 'a' && r <= 'z' || r >= '0' && r <= '9' {
+			rawCount++
+		}
+	}
+	if strings.HasPrefix(strings.ToUpper(value), "AV33") {
+		rawCount -= minInt(rawCount, 4)
+	}
+	return minInt(maxInt(rawCount, 0), len([]rune(inviteBody(value))))
+}
+
+func inviteCursorPosition(formatted string, bodyChars int) int {
+	if formatted == "" {
+		return 0
+	}
+	runes := []rune(formatted)
+	bodyChars = maxInt(bodyChars, 0)
+	seenPrefix := 0
+	seenBody := 0
+	for index, r := range runes {
+		if r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' {
+			if seenPrefix < 4 {
+				seenPrefix++
+				continue
+			}
+			seenBody++
+			if seenBody == bodyChars {
+				position := index + 1
+				if position < len(runes) && runes[position] == '-' {
+					position++
+				}
+				return position
+			}
+		}
+	}
+	if bodyChars == 0 {
+		return minInt(5, len(runes))
+	}
+	return len(runes)
 }
 
 func formatInviteKey(value string) string {
-	upper := strings.ToUpper(strings.TrimSpace(value))
-	var body []rune
-	for _, r := range upper {
-		if r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' {
-			body = append(body, r)
-		}
-	}
-	raw := string(body)
-	if strings.HasPrefix(raw, "AV33") {
-		raw = raw[4:]
-	}
-	if len(raw) > 24 {
-		raw = raw[:24]
+	raw := inviteBody(value)
+	if raw == "" {
+		return ""
 	}
 	parts := []string{"AV33"}
 	for index := 0; index < len(raw); index += 4 {

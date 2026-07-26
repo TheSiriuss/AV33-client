@@ -95,9 +95,12 @@ a private temporary directory and remove it when the process exits normally.
 
 | Key | Action |
 | --- | --- |
+| Type normally | Enter the invite key on the unlock screen |
+| `Ctrl+V` / `Shift+Insert` | Paste a key, including into an empty field |
+| `Backspace` / `Delete` | Remove key characters without breaking automatic hyphens |
 | `Tab` / `Shift+Tab` | Move between locations, protocols, and connection |
 | `j` / `k` | Change the current selection |
-| `i` | Edit or paste the invite key |
+| `i` | Focus the invite-key field |
 | `u` | Unlock available locations |
 | `c` | Connect |
 | `d` | Disconnect |
