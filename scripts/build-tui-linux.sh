@@ -47,7 +47,7 @@ shared_ldflags="$(cat "$source_dir/release/LDFLAGS")"
 if command -v ldd >/dev/null 2>&1; then
   linked="$(ldd "$core" 2>&1 || true)"
   case "$linked" in
-    *"not a dynamic executable"*|*"statically linked"*) ;;
+    *"not a dynamic executable"*|*"Not a valid dynamic program"*|*"statically linked"*) ;;
     *)
       printf 'Embedded sing-box is not static: %s\n' "$linked" >&2
       exit 1
@@ -57,12 +57,19 @@ fi
 cp "$core" "$asset"
 chmod 700 "$asset"
 
-tui_output="$out_dir/av33-tui-linux-amd64"
-cli_output="$out_dir/av33-cli-linux-amd64"
-tui_launcher="$out_dir/AV33-linux-portable.sh"
-cli_launcher="$out_dir/AV33-linux-cli-portable.sh"
+tui_output="$out_dir/AV33-linux-tui-x86_64"
+cli_output="$out_dir/AV33-linux-cli-x86_64"
+rm -f \
+  "$out_dir/av33-tui-linux-amd64" \
+  "$out_dir/av33-tui-linux-amd64.sha256" \
+  "$out_dir/av33-cli-linux-amd64" \
+  "$out_dir/av33-cli-linux-amd64.sha256" \
+  "$out_dir/AV33-linux-portable.sh" \
+  "$out_dir/AV33-linux-cli-portable.sh" \
+  "$out_dir/AV33-linux-portable.sh.sha256" \
+  "$out_dir/AV33-linux-cli-portable.sh.sha256"
 av33_revision="$(git -C "$repo_root" rev-parse --short=12 HEAD 2>/dev/null || printf unknown)"
-build_id="portable-linux-amd64+sing-box-$sing_box_version+av33-$av33_revision"
+build_id="zero-file-linux-amd64+sing-box-$sing_box_version+av33-$av33_revision"
 (
   cd "$repo_root"
   CGO_ENABLED=0 GOOS=linux GOARCH=amd64 \
@@ -80,92 +87,40 @@ chmod 755 "$tui_output"
 )
 chmod 755 "$cli_output"
 
-launcher_stub="$work/launcher.stub"
-cat >"$launcher_stub" <<'AV33_LAUNCHER'
-#!/bin/sh
-set -eu
-payload_offset='__________'
-root_mode='AV33_ROOT_MODE'
-
-case "$0" in
-  /*) self=$0 ;;
-  */*) self=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)/$(basename -- "$0") ;;
-  *) self=$(command -v "$0" 2>/dev/null || printf '%s' "$0") ;;
-esac
-
-needs_root=0
-case "$root_mode:${1:-}" in
-  always:*|client:connect|client:login) needs_root=1 ;;
-esac
-if [ "$needs_root" -eq 1 ] && [ "$(id -u)" -ne 0 ]; then
-  if command -v sudo >/dev/null 2>&1; then
-    exec sudo -- "$self" "$@"
+for binary in "$tui_output" "$cli_output"; do
+  if command -v file >/dev/null 2>&1; then
+    file_output="$(file "$binary")"
+    case "$file_output" in
+      *"ELF 64-bit"*"statically linked"*) ;;
+      *)
+        printf 'Portable client is not a static ELF: %s\n' "$file_output" >&2
+        exit 1
+        ;;
+    esac
   fi
-  printf '%s\n' 'AV33 needs root for the Linux TUN interface. Run this file as root or install sudo.' >&2
-  exit 1
-fi
-
-temp_base=${TMPDIR:-/tmp}
-runtime=$(mktemp -d "$temp_base/av33-portable-$$-XXXXXX")
-chmod 700 "$runtime"
-trap 'rm -rf -- "$runtime"' EXIT HUP INT TERM
-mkdir -m 700 "$runtime/tmp" "$runtime/state" "$runtime/runtime" "$runtime/logs"
-binary="$runtime/av33-tui"
-tail -c "+$((payload_offset + 1))" "$self" >"$binary"
-chmod 700 "$binary"
-
-export AV33_PORTABLE_ROOT="$runtime"
-export AV33_PORTABLE_SELF_DELETE="$binary"
-export AV33_PORTABLE_HOST="$self"
-export AV33_TUI_STATE="$runtime/state/tui.json"
-export AV33_LOCAL_STATE="$runtime/state/servers.json"
-export AV33_RUNTIME_DIR="$runtime/runtime"
-export AV33_LOG_DIR="$runtime/logs"
-export TMPDIR="$runtime/tmp"
-
-exec "$binary" "$@"
-AV33_LAUNCHER
-
-make_launcher() {
-  binary=$1
-  output=$2
-  mode=$3
-  configured_stub="$work/launcher-$mode.stub"
-  sed "s/root_mode='AV33_ROOT_MODE'/root_mode='$mode'/" "$launcher_stub" >"$configured_stub"
-  launcher_offset=$(wc -c <"$configured_stub" | tr -d '[:space:]')
-  launcher_offset_padded=$(printf '%10d' "$launcher_offset")
-  sed "s/payload_offset='__________'/payload_offset='$launcher_offset_padded'/" "$configured_stub" >"$output"
-  actual_offset=$(wc -c <"$output" | tr -d '[:space:]')
-  if [ "$actual_offset" != "$launcher_offset" ]; then
-    printf 'Portable launcher offset changed: %s != %s\n' "$actual_offset" "$launcher_offset" >&2
-    exit 1
+  if command -v ldd >/dev/null 2>&1; then
+    linked="$(ldd "$binary" 2>&1 || true)"
+    case "$linked" in
+      *"not a dynamic executable"*|*"Not a valid dynamic program"*|*"statically linked"*) ;;
+      *)
+        printf 'Portable client has dynamic dependencies: %s\n' "$linked" >&2
+        exit 1
+        ;;
+    esac
   fi
-  cat "$binary" >>"$output"
-  chmod 755 "$output"
-}
-
-make_launcher "$tui_output" "$tui_launcher" always
-make_launcher "$cli_output" "$cli_launcher" client
+done
 
 if command -v sha256sum >/dev/null 2>&1; then
   (cd "$out_dir" && sha256sum "$(basename "$tui_output")" >"$(basename "$tui_output").sha256")
   (cd "$out_dir" && sha256sum "$(basename "$cli_output")" >"$(basename "$cli_output").sha256")
-  (cd "$out_dir" && sha256sum "$(basename "$tui_launcher")" >"$(basename "$tui_launcher").sha256")
-  (cd "$out_dir" && sha256sum "$(basename "$cli_launcher")" >"$(basename "$cli_launcher").sha256")
 else
   hash="$(openssl dgst -sha256 "$tui_output" | sed 's/^.*= //')"
   printf '%s  %s\n' "$hash" "$(basename "$tui_output")" >"$tui_output.sha256"
   hash="$(openssl dgst -sha256 "$cli_output" | sed 's/^.*= //')"
   printf '%s  %s\n' "$hash" "$(basename "$cli_output")" >"$cli_output.sha256"
-  hash="$(openssl dgst -sha256 "$tui_launcher" | sed 's/^.*= //')"
-  printf '%s  %s\n' "$hash" "$(basename "$tui_launcher")" >"$tui_launcher.sha256"
-  hash="$(openssl dgst -sha256 "$cli_launcher" | sed 's/^.*= //')"
-  printf '%s  %s\n' "$hash" "$(basename "$cli_launcher")" >"$cli_launcher.sha256"
 fi
 
-printf 'Built AV33 TUI: %s\n' "$tui_output"
-printf 'Built AV33 CLI: %s\n' "$cli_output"
-printf 'Built single-file TUI launcher: %s\n' "$tui_launcher"
-printf 'Built single-file CLI launcher: %s\n' "$cli_launcher"
-cat "$tui_launcher.sha256"
-cat "$cli_launcher.sha256"
+printf 'Built zero-file AV33 TUI ELF: %s\n' "$tui_output"
+printf 'Built zero-file AV33 CLI ELF: %s\n' "$cli_output"
+cat "$tui_output.sha256"
+cat "$cli_output.sha256"

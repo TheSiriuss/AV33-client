@@ -73,6 +73,9 @@ func savePortableSession(stored session) error {
 	binary.LittleEndian.PutUint32(length[:], uint32(len(payload)))
 	output = append(output, length[:]...)
 	output = append(output, portableStateMagic...)
+	if strings.TrimSpace(os.Getenv("AV33_ZERO_FILE_RUNTIME")) == "1" {
+		return writePortablePayloadInPlace(host, int64(len(base)), output[len(base):])
+	}
 
 	info, err := os.Stat(host)
 	if err != nil {
@@ -107,6 +110,28 @@ func savePortableSession(stored session) error {
 	if err := os.Rename(tmpPath, host); err != nil {
 		_ = os.Remove(tmpPath)
 		return fmt.Errorf("replace portable host: %w", err)
+	}
+	return nil
+}
+
+func writePortablePayloadInPlace(host string, offset int64, payload []byte) error {
+	file, err := os.OpenFile(host, os.O_WRONLY, 0)
+	if err != nil {
+		return fmt.Errorf("open portable host for state update: %w", err)
+	}
+	defer file.Close()
+	written, err := file.WriteAt(payload, offset)
+	if err != nil {
+		return fmt.Errorf("write portable state: %w", err)
+	}
+	if written != len(payload) {
+		return fmt.Errorf("write portable state: short write %d of %d bytes", written, len(payload))
+	}
+	if err := file.Truncate(offset + int64(len(payload))); err != nil {
+		return fmt.Errorf("truncate portable state: %w", err)
+	}
+	if err := file.Sync(); err != nil {
+		return fmt.Errorf("sync portable state: %w", err)
 	}
 	return nil
 }

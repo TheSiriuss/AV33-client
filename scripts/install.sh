@@ -23,8 +23,8 @@ fi
 
 case "$(uname -m)" in
   x86_64|amd64)
-    cli_asset=AV33-linux-cli-x86_64.sh
-    tui_asset=AV33-linux-tui-x86_64.sh
+    cli_asset=AV33-linux-cli-x86_64
+    tui_asset=AV33-linux-tui-x86_64
     ;;
   *)
     printf 'Unsupported CPU architecture: %s\n' "$(uname -m)" >&2
@@ -81,10 +81,29 @@ verify_asset() {
   chmod 755 "$work/$asset"
 }
 
+preserve_embedded_state() {
+  old_file=$1
+  new_file=$2
+  [ -f "$old_file" ] || return 0
+  magic=$(tail -c 16 "$old_file" 2>/dev/null || true)
+  [ "$magic" = "AV33TUISTATEv1!!" ] || return 0
+  length=$(tail -c 20 "$old_file" 2>/dev/null | head -c 4 | od -An -tu4 | tr -d '[:space:]')
+  case "$length" in
+    ''|*[!0-9]*) return 0 ;;
+  esac
+  [ "$length" -gt 0 ] || return 0
+  [ "$length" -le 1048576 ] || return 0
+  total=$((length + 20))
+  size=$(wc -c <"$old_file" | tr -d '[:space:]')
+  [ "$total" -le "$size" ] || return 0
+  tail -c "$total" "$old_file" >>"$new_file"
+}
+
 install_asset() {
   asset=$1
   target=$2
   verify_asset "$asset"
+  preserve_embedded_state "$target" "$work/$asset"
   if [ "$(id -u)" -eq 0 ]; then
     mkdir -p "$install_dir"
     install -m 0755 "$work/$asset" "$target"

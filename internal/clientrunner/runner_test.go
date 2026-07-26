@@ -309,6 +309,50 @@ func TestDefaultEventLogDirOverride(t *testing.T) {
 	}
 }
 
+func TestZeroFileRunnerCreatesNoRuntimeArtifacts(t *testing.T) {
+	binary := buildFakeBinary(t)
+	runtimeDir := t.TempDir()
+	t.Setenv("TMPDIR", runtimeDir)
+	t.Setenv("AV33_ZERO_FILE_RUNTIME", "1")
+
+	runner := New()
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	status, err := runner.Start(ctx, StartOptions{
+		Profile:     firstProfile(t, "trojan-anytls-shadowtls"),
+		SingBoxPath: binary,
+		MixedPort:   0,
+		TUN:         false,
+		Platform:    "linux",
+		SplitTunnel: clientconfig.SplitTunnel{Mode: "all"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !status.Running || status.ConfigPath != "stdin" || status.LogPath != "memory:core" {
+		t.Fatalf("unexpected zero-file status: %+v", status)
+	}
+	entries, err := os.ReadDir(runtimeDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 0 {
+		t.Fatalf("zero-file runner created runtime artifacts: %#v", entries)
+	}
+	logs, err := runner.Logs(40)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if logs.EventLog != "memory:event" || len(logs.Lines) == 0 {
+		t.Fatalf("zero-file logs were not retained in memory: %+v", logs)
+	}
+	stopCtx, stopCancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer stopCancel()
+	if err := runner.Stop(stopCtx); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func firstProfile(t *testing.T, id string) profiles.ClientProfile {
 	t.Helper()
 	all, err := profiles.BuildAll("203.0.113.10", profiles.DevelopmentSecrets())

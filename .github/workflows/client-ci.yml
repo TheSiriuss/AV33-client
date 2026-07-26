@@ -20,6 +20,19 @@ jobs:
           cache: true
       - run: go test ./...
 
+  zero-file-linux:
+    name: Zero-file Linux runtime
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - run: sudo apt-get update && sudo apt-get install -y file strace
+      - run: sh scripts/build-tui-linux.sh
+      - run: sh scripts/test-zero-file-linux.sh
+
   rust:
     name: Rust GUI
     runs-on: windows-latest

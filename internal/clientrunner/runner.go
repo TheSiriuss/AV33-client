@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"os"
 	"os/exec"
@@ -74,6 +75,7 @@ type Validation struct {
 	Stdout     string `json:"stdout,omitempty"`
 	Stderr     string `json:"stderr,omitempty"`
 	Error      string `json:"error,omitempty"`
+	resolved   corebundle.ResolveResult
 }
 
 type Runner struct {
@@ -84,6 +86,8 @@ type Runner struct {
 	done     chan struct{}
 	status   Status
 	eventLog string
+	eventMem *memoryLog
+	coreMem  *memoryLog
 }
 
 func New() *Runner {
@@ -202,11 +206,25 @@ func (r *Runner) Start(ctx context.Context, opts StartOptions) (Status, error) {
 	}
 	r.eventf("%s check ok binary=%s source=%s", artifact.Mode, validation.BinaryPath, validation.BinarySrc)
 	logPath := prepared.LogPath
-	logFile, err := os.OpenFile(logPath, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
-	if err != nil {
-		r.eventf("open %s log failed: %v", artifact.Mode, err)
-		r.setError(err)
-		return r.Status(), err
+	var logWriter io.Writer
+	closeLog := func() {}
+	if zeroFileRuntimeEnabled() {
+		coreMemory := &memoryLog{}
+		r.mu.Lock()
+		r.coreMem = coreMemory
+		r.mu.Unlock()
+		logWriter = coreMemory
+	} else {
+		logFile, openErr := os.OpenFile(logPath, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
+		if openErr != nil {
+			r.eventf("open %s log failed: %v", artifact.Mode, openErr)
+			r.setError(openErr)
+			return r.Status(), openErr
+		}
+		logWriter = logFile
+		closeLog = func() {
+			_ = logFile.Close()
+		}
 	}
 
 	procCtx, cancel := context.WithCancel(context.Background())
@@ -214,25 +232,37 @@ func (r *Runner) Start(ctx context.Context, opts StartOptions) (Status, error) {
 	if artifact.Mode == "xray" {
 		args = []string{"run", "-config", prepared.ConfigPath}
 	}
-	cmd := exec.CommandContext(procCtx, validation.BinaryPath, args...)
-	cmd.Stdout = logFile
-	cmd.Stderr = logFile
+	cmd, coreCleanup, err := corebundle.CommandContext(procCtx, validation.resolved, args...)
+	if err != nil {
+		cancel()
+		closeLog()
+		r.eventf("%s command preparation failed: %v", artifact.Mode, err)
+		r.setError(err)
+		return r.Status(), err
+	}
+	if prepared.ConfigPath == "stdin" {
+		cmd.Stdin = strings.NewReader(artifact.Config)
+	}
+	cmd.Stdout = logWriter
+	cmd.Stderr = logWriter
 	processutil.ConfigureManaged(cmd)
 	if len(opts.Env) > 0 {
 		cmd.Env = append(os.Environ(), opts.Env...)
 	}
 	if err := cmd.Start(); err != nil {
+		coreCleanup()
 		cancel()
-		_ = logFile.Close()
+		closeLog()
 		r.eventf("%s start failed: %v", artifact.Mode, err)
 		r.setError(err)
 		return r.Status(), err
 	}
+	coreCleanup()
 	managed, err := processutil.ManageStarted(cmd)
 	if err != nil {
 		cancel()
 		_ = processutil.Terminate(cmd)
-		_ = logFile.Close()
+		closeLog()
 		r.eventf("process supervision setup failed pid=%d: %v", cmd.Process.Pid, err)
 		r.setError(err)
 		return r.Status(), err
@@ -262,11 +292,12 @@ func (r *Runner) Start(ctx context.Context, opts StartOptions) (Status, error) {
 	r.status = status
 	r.mu.Unlock()
 
-	go r.watch(cmd, logFile, done)
+	go r.watch(cmd, closeLog, done)
 	select {
 	case <-done:
 		status := r.Status()
-		logs, _ := tailLogFile(logPath, 20)
+		recent, _ := r.Logs(20)
+		logs := recent.Lines
 		errText := strings.TrimSpace(status.LastError)
 		if errText == "" {
 			errText = "client process exited immediately"
@@ -377,18 +408,27 @@ func (r *Runner) Record(format string, args ...any) {
 }
 
 func (r *Runner) Logs(maxLines int) (Logs, error) {
-	r.mu.Lock()
-	logPath := r.status.LogPath
-	eventLog := r.status.EventLog
-	r.mu.Unlock()
-	if strings.TrimSpace(eventLog) == "" {
-		eventLog = lastEventLogPath(defaultEventLogDir())
-	}
 	if maxLines <= 0 {
 		maxLines = 100
 	}
 	if maxLines > 1000 {
 		maxLines = 1000
+	}
+	r.mu.Lock()
+	logPath := r.status.LogPath
+	eventLog := r.status.EventLog
+	eventMemory := r.eventMem
+	coreMemory := r.coreMem
+	r.mu.Unlock()
+	if zeroFileRuntimeEnabled() {
+		lines := append(eventMemory.Lines(maxLines), coreMemory.Lines(maxLines)...)
+		if len(lines) > maxLines {
+			lines = lines[len(lines)-maxLines:]
+		}
+		return Logs{LogPath: logPath, EventLog: eventLog, Lines: lines}, nil
+	}
+	if strings.TrimSpace(eventLog) == "" {
+		eventLog = lastEventLogPath(defaultEventLogDir())
 	}
 	lines := make([]string, 0, maxLines)
 	if strings.TrimSpace(eventLog) != "" {
@@ -436,9 +476,9 @@ func tailLogFile(logPath string, maxLines int) ([]string, error) {
 	return lines, nil
 }
 
-func (r *Runner) watch(cmd *exec.Cmd, logFile *os.File, done chan struct{}) {
+func (r *Runner) watch(cmd *exec.Cmd, closeLog func(), done chan struct{}) {
 	err := cmd.Wait()
-	_ = logFile.Close()
+	closeLog()
 
 	r.mu.Lock()
 	if r.cmd != cmd {
@@ -492,11 +532,20 @@ func (r *Runner) setErrorStatus(status Status, err error) {
 }
 
 func (r *Runner) eventf(format string, args ...any) {
+	line := fmt.Sprintf("%s %s\n", time.Now().Format(time.RFC3339Nano), fmt.Sprintf(format, args...))
+	if zeroFileRuntimeEnabled() {
+		r.mu.Lock()
+		eventMemory := r.eventMem
+		r.mu.Unlock()
+		if eventMemory != nil {
+			_, _ = eventMemory.Write([]byte(line))
+		}
+		return
+	}
 	if strings.TrimSpace(r.eventLog) == "" {
 		return
 	}
 	_ = os.MkdirAll(filepath.Dir(r.eventLog), 0o700)
-	line := fmt.Sprintf("%s %s\n", time.Now().Format(time.RFC3339Nano), fmt.Sprintf(format, args...))
 	file, err := os.OpenFile(r.eventLog, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
 	if err != nil {
 		return
@@ -506,6 +555,18 @@ func (r *Runner) eventf(format string, args ...any) {
 }
 
 func (r *Runner) beginEventLog(protocolID string) {
+	if zeroFileRuntimeEnabled() {
+		eventMemory := &memoryLog{}
+		header := fmt.Sprintf("AV33 client session started %s\n", time.Now().Format(time.RFC3339Nano))
+		_, _ = eventMemory.Write([]byte(header))
+		r.mu.Lock()
+		r.eventLog = "memory:event"
+		r.eventMem = eventMemory
+		r.coreMem = nil
+		r.status.EventLog = r.eventLog
+		r.mu.Unlock()
+		return
+	}
 	dir := defaultEventLogDir()
 	name := fmt.Sprintf("client-%s-%s.log", time.Now().Format("20060102-150405.000000000"), safeName(protocolID))
 	path := filepath.Join(dir, name)
@@ -520,6 +581,9 @@ func (r *Runner) beginEventLog(protocolID string) {
 }
 
 func (r *Runner) coreLogPath() string {
+	if zeroFileRuntimeEnabled() {
+		return ""
+	}
 	if strings.TrimSpace(r.eventLog) == "" {
 		return ""
 	}
@@ -578,6 +642,22 @@ type preparedConfig struct {
 }
 
 func prepareConfig(profile profiles.ClientProfile, opts clientconfig.Options) (preparedConfig, error) {
+	if zeroFileRuntimeEnabled() {
+		opts.LogOutput = ""
+		artifact, err := BuildArtifact(profile, opts)
+		if err != nil {
+			return preparedConfig{}, err
+		}
+		logPath := "memory:core"
+		if artifact.Mode == "amneziawg2" {
+			logPath = ""
+		}
+		return preparedConfig{
+			Artifact:   artifact,
+			ConfigPath: "stdin",
+			LogPath:    logPath,
+		}, nil
+	}
 	dir, err := os.MkdirTemp("", "av33-client-*")
 	if err != nil {
 		return preparedConfig{}, err
@@ -636,6 +716,7 @@ func validatePrepared(ctx context.Context, prepared preparedConfig, singBoxPath,
 	}
 	validation.BinaryPath = resolved.Path
 	validation.BinarySrc = resolved.Source
+	validation.resolved = resolved
 
 	checkCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
@@ -645,7 +726,15 @@ func validatePrepared(ctx context.Context, prepared preparedConfig, singBoxPath,
 	if artifact.Mode == "xray" {
 		args = []string{"run", "-test", "-config", prepared.ConfigPath}
 	}
-	cmd := exec.CommandContext(checkCtx, resolved.Path, args...)
+	cmd, cleanup, commandErr := corebundle.CommandContext(checkCtx, resolved, args...)
+	if commandErr != nil {
+		validation.Error = commandErr.Error()
+		return validation, commandErr
+	}
+	defer cleanup()
+	if prepared.ConfigPath == "stdin" {
+		cmd.Stdin = strings.NewReader(artifact.Config)
+	}
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
 	processutil.ConfigureHidden(cmd)

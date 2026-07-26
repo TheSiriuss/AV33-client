@@ -88,8 +88,16 @@ Xray, and Wintun embedded.
 - A force-killed process can leave a temporary runtime directory, but it does
   not create a permanent sidecar beside the executable.
 
-The Linux TUI and CLI releases are also single-file launchers. They unpack into
-a private temporary directory and remove it when the process exits normally.
+The Linux TUI and CLI releases are static native ELF executables. They do not
+extract runtime files:
+
+- the executable and embedded sing-box core run from anonymous Linux memfd
+  descriptors;
+- the generated VPN configuration is passed to sing-box through stdin;
+- client and core logs stay in a bounded in-memory buffer;
+- the invite key and remembered selection are stored in the installed ELF
+  footer;
+- no `/tmp/av33-*`, config, state, core, or log file is created while running.
 
 ## TUI Controls
 

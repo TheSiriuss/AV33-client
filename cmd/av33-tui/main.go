@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"runtime"
 	"runtime/debug"
@@ -17,12 +16,17 @@ import (
 	tea "charm.land/bubbletea/v2"
 
 	"av33/internal/corebundle"
+	"av33/internal/portableexec"
 	"av33/internal/tui"
 )
 
 var buildID = "development"
 
 func main() {
+	if err := portableexec.Prepare(true); err != nil {
+		slog.Error("AV33 portable runtime failed", "error", err)
+		os.Exit(1)
+	}
 	debug.SetMemoryLimit(48 << 20)
 	debug.SetGCPercent(75)
 	if err := run(); err != nil {
@@ -98,6 +102,9 @@ func configurePortableRuntime() func() {
 }
 
 func configureStorage() {
+	if strings.TrimSpace(os.Getenv("AV33_ZERO_FILE_RUNTIME")) == "1" {
+		return
+	}
 	statePath := tui.DefaultStatePath()
 	if strings.HasPrefix(filepath.ToSlash(statePath), "/var/lib/av33/") {
 		_ = os.Setenv("AV33_LOCAL_STATE", "/var/lib/av33/servers.json")
@@ -115,7 +122,12 @@ func checkRuntime() error {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
-	out, err := exec.CommandContext(ctx, resolved.Path, "version").CombinedOutput()
+	command, cleanup, err := corebundle.CommandContext(ctx, resolved, "version")
+	if err != nil {
+		return fmt.Errorf("prepare sing-box: %w", err)
+	}
+	defer cleanup()
+	out, err := command.CombinedOutput()
 	if err != nil {
 		return fmt.Errorf("run sing-box: %w", err)
 	}

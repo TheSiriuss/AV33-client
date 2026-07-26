@@ -14,6 +14,7 @@ const Auto = "auto"
 type ResolveResult struct {
 	Path       string   `json:"path"`
 	Source     string   `json:"source"`
+	InMemory   bool     `json:"in_memory,omitempty"`
 	Candidates []string `json:"candidates,omitempty"`
 }
 
@@ -38,7 +39,11 @@ func resolveCore(coreName, envName, preferred string) (ResolveResult, error) {
 		if path, ok, err := resolveEmbeddedSingBox(); err != nil {
 			return ResolveResult{}, err
 		} else if ok {
-			return ResolveResult{Path: path, Source: "embedded"}, nil
+			return ResolveResult{
+				Path:     path,
+				Source:   "embedded",
+				InMemory: strings.HasPrefix(path, "memfd://"),
+			}, nil
 		}
 	}
 

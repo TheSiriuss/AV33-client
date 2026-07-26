@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"bytes"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -60,5 +61,37 @@ func TestPortablePayloadRejectsMalformedLength(t *testing.T) {
 	data = append(data, portableStateMagic...)
 	if _, ok := portablePayload(data); ok {
 		t.Fatal("malformed portable state footer was accepted")
+	}
+}
+
+func TestZeroFilePortableStateUpdatesHostWithoutSidecar(t *testing.T) {
+	dir := t.TempDir()
+	host := filepath.Join(dir, "av33")
+	base := []byte("native-elf-placeholder")
+	if err := os.WriteFile(host, base, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("AV33_PORTABLE_HOST", host)
+	t.Setenv("AV33_ZERO_FILE_RUNTIME", "1")
+
+	if err := SaveEmbeddedKey("AV33-AAAA-BBBB-CCCC-DDDD-EEEE-FFFF"); err != nil {
+		t.Fatal(err)
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 1 || entries[0].Name() != "av33" {
+		t.Fatalf("zero-file state created sidecars: %#v", entries)
+	}
+	if got := EmbeddedKey(); got != "AV33-AAAA-BBBB-CCCC-DDDD-EEEE-FFFF" {
+		t.Fatalf("embedded key = %q", got)
+	}
+	data, err := os.ReadFile(host)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.HasPrefix(data, base) {
+		t.Fatal("state update changed the executable body")
 	}
 }

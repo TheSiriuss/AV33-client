@@ -12,12 +12,18 @@ import (
 	"syscall"
 	"time"
 
+	"av33/internal/portableexec"
 	"av33/internal/tui"
 )
 
 var buildID = "dev"
 
 func main() {
+	requireRoot := len(os.Args) > 1 && (os.Args[1] == "connect" || os.Args[1] == "login")
+	if err := portableexec.Prepare(requireRoot); err != nil {
+		fmt.Fprintf(os.Stderr, "av33-cli: %v\n", err)
+		os.Exit(1)
+	}
 	if err := run(os.Args[1:]); err != nil {
 		fmt.Fprintf(os.Stderr, "av33-cli: %v\n", err)
 		os.Exit(1)

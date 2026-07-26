@@ -5,8 +5,8 @@ This is the first unified public client release.
 ## Editions
 
 - `AV33-windows-x86_64.exe`: native Rust/Iced GUI for Windows 10/11.
-- `AV33-linux-tui-x86_64.sh`: interactive Linux terminal client.
-- `AV33-linux-cli-x86_64.sh`: minimal Linux command-line client.
+- `AV33-linux-tui-x86_64`: interactive Linux terminal client.
+- `AV33-linux-cli-x86_64`: minimal Linux command-line client.
 
 ## Highlights
 
@@ -24,8 +24,9 @@ This is the first unified public client release.
 
 The Windows GUI stores its remembered key and client settings inside the EXE.
 It extracts runtime components into `%TEMP%` while running and removes them on
-a normal exit. The Linux launchers use a private temporary runtime tree and
-also clean it on normal exit.
+a normal exit. Current Linux releases are native static ELF executables and
+run the embedded core, configuration, and logs from memory without a temporary
+runtime tree.
 
 ## Installation
 

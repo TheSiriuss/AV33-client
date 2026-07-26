@@ -14,6 +14,9 @@ func installEmbeddedSingBox(embeddedSingBox []byte) (string, bool, error) {
 	if len(embeddedSingBox) == 0 {
 		return "", false, nil
 	}
+	if os.Getenv("AV33_ZERO_FILE_RUNTIME") == "1" {
+		return "memfd://sing-box", true, nil
+	}
 	sum := sha256.Sum256(embeddedSingBox)
 	digest := hex.EncodeToString(sum[:])
 	root, err := embeddedRuntimeRoot()
