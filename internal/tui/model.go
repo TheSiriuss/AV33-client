@@ -575,13 +575,14 @@ func (m Model) renderAccess(inputWidth int) string {
 }
 
 func (m Model) renderAccessCompact(inputWidth int) string {
-	fieldWidth := maxInt(34, inputWidth)
-	key := clampText(m.keyInput.Value(), fieldWidth-4)
+	fieldWidth := maxInt(38, inputWidth)
+	key := m.keyInput.Value()
 	if m.focus == focusKey {
 		inputModel := m.keyInput
 		inputModel.SetWidth(fieldWidth - 4)
 		key = inputModel.View()
 	}
+	fieldWidth = maxInt(fieldWidth, lipgloss.Width(key)+4)
 	input := framedField(key, fieldWidth, m.focus == focusKey)
 	access := "Locked"
 	devices := "Devices --"

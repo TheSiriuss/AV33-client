@@ -85,6 +85,26 @@ func TestInviteKeyIsNeverTruncatedAtIntermediateTerminalWidths(t *testing.T) {
 	}
 }
 
+func TestLockedInviteFieldNeverUsesEllipsis(t *testing.T) {
+	const raw = "AAAABBBBCCCCDDDDEEEEFFFF"
+	for bodyLength := 1; bodyLength <= len(raw); bodyLength++ {
+		model := NewModel(stubAPI{}, filepath.Join(t.TempDir(), "state.json"))
+		model.width = 58
+		model.height = 24
+		model.setInviteKey(raw[:bodyLength])
+		model.focus = focusServers
+
+		view := model.View().Content
+		formatted := formatInviteKey(raw[:bodyLength])
+		if !strings.Contains(view, formatted) {
+			t.Fatalf("body length %d does not show complete key %q:\n%s", bodyLength, formatted, view)
+		}
+		if strings.Contains(view, formatted[:minInt(len(formatted), 5)]+"...") {
+			t.Fatalf("body length %d rendered an ellipsis:\n%s", bodyLength, view)
+		}
+	}
+}
+
 func TestPanelAndInputFramesAreExactWidth(t *testing.T) {
 	model := PreviewModel(118, 36)
 	panel := model.panel("TEST", "one\ntwo", 34, 10, true)
