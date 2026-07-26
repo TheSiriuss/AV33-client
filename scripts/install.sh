@@ -46,63 +46,157 @@ cleanup() {
 }
 trap cleanup EXIT HUP INT TERM
 
-download() {
+download_quiet() {
   source_url=$1
   destination=$2
   if command -v curl >/dev/null 2>&1; then
-    curl -fsSL --retry 3 --connect-timeout 15 "$source_url" -o "$destination"
+    curl -fsSL --retry 4 --retry-delay 1 --connect-timeout 15 "$source_url" -o "$destination"
   elif command -v wget >/dev/null 2>&1; then
-    wget -O "$destination" "$source_url"
+    wget -q -O "$destination" "$source_url"
   else
     printf '%s\n' "Install curl or wget and run the installer again." >&2
     exit 1
   fi
 }
 
-verify_asset() {
-  asset=$1
-  download "$release_base/$asset" "$work/$asset"
-  download "$release_base/$asset.sha256" "$work/$asset.sha256"
-  expected=$(awk 'NR == 1 { print $1 }' "$work/$asset.sha256")
+download_payload() {
+  source_url=$1
+  destination=$2
+  label=$3
+  printf 'Downloading %s...\n' "$label"
+  if command -v curl >/dev/null 2>&1; then
+    if [ "${AV33_INSTALL_QUIET:-0}" = "1" ]; then
+      curl -fsSL --retry 4 --retry-delay 1 --connect-timeout 15 "$source_url" -o "$destination"
+    else
+      curl -fL --progress-bar --retry 4 --retry-delay 1 --connect-timeout 15 "$source_url" -o "$destination"
+    fi
+  elif command -v wget >/dev/null 2>&1; then
+    if [ "${AV33_INSTALL_QUIET:-0}" = "1" ]; then
+      wget -q -O "$destination" "$source_url"
+    else
+      wget -O "$destination" "$source_url"
+    fi
+  else
+    printf '%s\n' "Install curl or wget and run the installer again." >&2
+    exit 1
+  fi
+}
+
+sha256_file() {
+  path=$1
   if command -v sha256sum >/dev/null 2>&1; then
-    actual=$(sha256sum "$work/$asset" | awk '{ print $1 }')
+    sha256sum "$path" | awk '{ print $1 }'
   elif command -v shasum >/dev/null 2>&1; then
-    actual=$(shasum -a 256 "$work/$asset" | awk '{ print $1 }')
+    shasum -a 256 "$path" | awk '{ print $1 }'
   elif command -v openssl >/dev/null 2>&1; then
-    actual=$(openssl dgst -sha256 "$work/$asset" | sed 's/^.*= //')
+    openssl dgst -sha256 "$path" | sed 's/^.*= //'
   else
     printf '%s\n' "No SHA-256 tool is available; refusing an unverified install." >&2
     exit 1
   fi
-  if [ -z "$expected" ] || [ "$actual" != "$expected" ]; then
-    printf 'AV33 checksum verification failed for %s.\n' "$asset" >&2
+}
+
+sha256_stream() {
+  if command -v sha256sum >/dev/null 2>&1; then
+    sha256sum | awk '{ print $1 }'
+  elif command -v shasum >/dev/null 2>&1; then
+    shasum -a 256 | awk '{ print $1 }'
+  elif command -v openssl >/dev/null 2>&1; then
+    openssl dgst -sha256 | sed 's/^.*= //'
+  else
+    printf '%s\n' "No SHA-256 tool is available; refusing an unverified install." >&2
     exit 1
   fi
-  chmod 755 "$work/$asset"
+}
+
+portable_base_size() {
+  file=$1
+  size=$(wc -c <"$file" | tr -d '[:space:]')
+  magic=$(tail -c 16 "$file" 2>/dev/null || true)
+  if [ "$magic" != "AV33TUISTATEv1!!" ]; then
+    printf '%s\n' "$size"
+    return 0
+  fi
+  length=$(tail -c 20 "$file" 2>/dev/null | head -c 4 | od -An -tu4 | tr -d '[:space:]')
+  case "$length" in
+    ''|*[!0-9]*)
+      printf '%s\n' "$size"
+      return 0
+      ;;
+  esac
+  if [ "$length" -le 0 ] || [ "$length" -gt 1048576 ]; then
+    printf '%s\n' "$size"
+    return 0
+  fi
+  total=$((length + 20))
+  if [ "$total" -gt "$size" ]; then
+    printf '%s\n' "$size"
+    return 0
+  fi
+  printf '%s\n' $((size - total))
+}
+
+installed_matches() {
+  target=$1
+  expected=$2
+  [ -f "$target" ] || return 1
+  size=$(wc -c <"$target" | tr -d '[:space:]')
+  base_size=$(portable_base_size "$target")
+  if [ "$base_size" = "$size" ]; then
+    actual=$(sha256_file "$target")
+  else
+    actual=$(head -c "$base_size" "$target" | sha256_stream)
+  fi
+  [ "$actual" = "$expected" ]
 }
 
 preserve_embedded_state() {
   old_file=$1
   new_file=$2
   [ -f "$old_file" ] || return 0
-  magic=$(tail -c 16 "$old_file" 2>/dev/null || true)
-  [ "$magic" = "AV33TUISTATEv1!!" ] || return 0
-  length=$(tail -c 20 "$old_file" 2>/dev/null | head -c 4 | od -An -tu4 | tr -d '[:space:]')
-  case "$length" in
-    ''|*[!0-9]*) return 0 ;;
-  esac
-  [ "$length" -gt 0 ] || return 0
-  [ "$length" -le 1048576 ] || return 0
-  total=$((length + 20))
   size=$(wc -c <"$old_file" | tr -d '[:space:]')
-  [ "$total" -le "$size" ] || return 0
-  tail -c "$total" "$old_file" >>"$new_file"
+  base_size=$(portable_base_size "$old_file")
+  [ "$base_size" -lt "$size" ] || return 0
+  tail -c $((size - base_size)) "$old_file" >>"$new_file"
 }
 
 install_asset() {
   asset=$1
   target=$2
-  verify_asset "$asset"
+  checksum="$work/$asset.sha256"
+  download_quiet "$release_base/$asset.sha256" "$checksum"
+  expected=$(awk 'NR == 1 { print $1 }' "$checksum" | tr 'A-F' 'a-f')
+  if [ "${#expected}" -ne 64 ]; then
+    printf 'AV33 checksum metadata is invalid for %s.\n' "$asset" >&2
+    exit 1
+  fi
+  if installed_matches "$target" "$expected"; then
+    printf 'AV33 is already current: %s\n' "$target"
+    return 0
+  fi
+
+  compressed="$work/$asset.gz"
+  compressed_checksum="$work/$asset.gz.sha256"
+  if command -v gzip >/dev/null 2>&1 &&
+    download_quiet "$release_base/$asset.gz.sha256" "$compressed_checksum" 2>/dev/null; then
+    compressed_expected=$(awk 'NR == 1 { print $1 }' "$compressed_checksum" | tr 'A-F' 'a-f')
+    download_payload "$release_base/$asset.gz" "$compressed" "$asset (compressed)"
+    compressed_actual=$(sha256_file "$compressed")
+    if [ "$compressed_actual" != "$compressed_expected" ]; then
+      printf 'AV33 compressed checksum verification failed for %s.\n' "$asset" >&2
+      exit 1
+    fi
+    gzip -dc "$compressed" >"$work/$asset"
+  else
+    download_payload "$release_base/$asset" "$work/$asset" "$asset"
+  fi
+
+  actual=$(sha256_file "$work/$asset")
+  if [ "$actual" != "$expected" ]; then
+    printf 'AV33 checksum verification failed for %s.\n' "$asset" >&2
+    exit 1
+  fi
+  chmod 755 "$work/$asset"
   preserve_embedded_state "$target" "$work/$asset"
   if [ "$(id -u)" -eq 0 ]; then
     mkdir -p "$install_dir"

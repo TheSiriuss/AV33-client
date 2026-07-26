@@ -8,7 +8,7 @@ binary="${1:-$repo_root/dist/portable/AV33-linux-tui-x86_64}"
   printf 'Zero-file TUI is missing or not executable: %s\n' "$binary" >&2
   exit 2
 }
-for tool in file ldd sha256sum strace curl od tail; do
+for tool in file gzip ldd sha256sum strace curl od tail; do
   command -v "$tool" >/dev/null 2>&1 || {
     printf 'Zero-file test requires %s\n' "$tool" >&2
     exit 2
@@ -42,10 +42,15 @@ install_dir="$work/install"
 mkdir -p "$release" "$install_dir"
 asset=AV33-linux-tui-x86_64
 cp "$binary" "$release/$asset"
-(cd "$release" && sha256sum "$asset" >"$asset.sha256")
+(cd "$release" && {
+  sha256sum "$asset" >"$asset.sha256"
+  gzip -9 -c "$asset" >"$asset.gz"
+  sha256sum "$asset.gz" >"$asset.gz.sha256"
+})
 
 old="$install_dir/av33-tui"
 cp "$binary" "$old"
+printf 'old-build' >>"$old"
 key=AV33-AAAA-BBBB-CCCC-DDDD-EEEE-FFFF
 payload="{\"version\":1,\"session\":{\"key\":\"$key\",\"server_id\":\"av33-primary\",\"protocol_id\":\"trojan-anytls-shadowtls\",\"device_id\":\"zero_file_test\"}}"
 printf '%s' "$payload" >>"$old"
@@ -59,6 +64,7 @@ printf '%s' 'AV33TUISTATEv1!!' >>"$old"
 
 AV33_RELEASE_BASE="file://$release" \
 AV33_INSTALL_DIR="$install_dir" \
+AV33_INSTALL_QUIET=1 \
   sh "$repo_root/scripts/install.sh" tui >/dev/null
 
 entries=$(find "$install_dir" -mindepth 1 -maxdepth 1 -printf '%f\n')
@@ -68,6 +74,18 @@ entries=$(find "$install_dir" -mindepth 1 -maxdepth 1 -printf '%f\n')
 }
 tail -c 4096 "$old" | grep -aF "$key" >/dev/null || {
   printf 'Installer did not migrate the embedded key footer\n' >&2
+  exit 4
+}
+
+rm "$release/$asset" "$release/$asset.gz" "$release/$asset.gz.sha256"
+second_install=$(
+  AV33_RELEASE_BASE="file://$release" \
+  AV33_INSTALL_DIR="$install_dir" \
+  AV33_INSTALL_QUIET=1 \
+    sh "$repo_root/scripts/install.sh" tui
+)
+printf '%s\n' "$second_install" | grep -F 'already current' >/dev/null || {
+  printf 'Installer did not skip the current embedded-state binary\n' >&2
   exit 4
 }
 

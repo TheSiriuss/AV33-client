@@ -40,6 +40,12 @@ Then run:
 av33-tui
 ```
 
+The installer first compares the release checksum with the executable already
+installed on the machine, including executables with an embedded invite-key
+footer. An up-to-date installation completes without downloading the binary.
+Updates use a gzip-compressed transport artifact, reducing the TUI download
+from roughly 66 MB to roughly 23 MB, and show download progress.
+
 ### Linux CLI
 
 Install only the plain command-line client:

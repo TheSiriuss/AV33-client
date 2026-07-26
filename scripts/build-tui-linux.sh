@@ -16,7 +16,7 @@ cleanup() {
 }
 trap cleanup EXIT HUP INT TERM
 
-for tool in go git; do
+for tool in go git gzip; do
   command -v "$tool" >/dev/null 2>&1 || {
     printf 'Required build tool is missing: %s\n' "$tool" >&2
     exit 1
@@ -120,7 +120,21 @@ else
   printf '%s  %s\n' "$hash" "$(basename "$cli_output")" >"$cli_output.sha256"
 fi
 
+gzip -9 -n -c "$tui_output" >"$tui_output.gz"
+gzip -9 -n -c "$cli_output" >"$cli_output.gz"
+if command -v sha256sum >/dev/null 2>&1; then
+  (cd "$out_dir" && sha256sum "$(basename "$tui_output").gz" >"$(basename "$tui_output").gz.sha256")
+  (cd "$out_dir" && sha256sum "$(basename "$cli_output").gz" >"$(basename "$cli_output").gz.sha256")
+else
+  hash="$(openssl dgst -sha256 "$tui_output.gz" | sed 's/^.*= //')"
+  printf '%s  %s\n' "$hash" "$(basename "$tui_output").gz" >"$tui_output.gz.sha256"
+  hash="$(openssl dgst -sha256 "$cli_output.gz" | sed 's/^.*= //')"
+  printf '%s  %s\n' "$hash" "$(basename "$cli_output").gz" >"$cli_output.gz.sha256"
+fi
+
 printf 'Built zero-file AV33 TUI ELF: %s\n' "$tui_output"
 printf 'Built zero-file AV33 CLI ELF: %s\n' "$cli_output"
 cat "$tui_output.sha256"
 cat "$cli_output.sha256"
+cat "$tui_output.gz.sha256"
+cat "$cli_output.gz.sha256"
