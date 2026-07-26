@@ -67,6 +67,24 @@ func TestPreviewFitsCompactTerminal(t *testing.T) {
 	}
 }
 
+func TestInviteKeyIsNeverTruncatedAtIntermediateTerminalWidths(t *testing.T) {
+	const key = "AV33-XXXX-XXXX-XXXX-XXXX-XXXX-XXXX"
+	for width := 88; width <= 102; width++ {
+		model := PreviewModel(width, 34)
+		updated, _ := model.Update(tea.WindowSizeMsg{Width: width, Height: 34})
+		view := updated.(Model).View().Content
+
+		if !strings.Contains(view, key) {
+			t.Fatalf("width %d does not show the complete invite key", width)
+		}
+		for index, line := range strings.Split(view, "\n") {
+			if lineWidth := lipgloss.Width(line); lineWidth > width {
+				t.Fatalf("width %d line %d rendered at %d columns", width, index+1, lineWidth)
+			}
+		}
+	}
+}
+
 func TestPanelAndInputFramesAreExactWidth(t *testing.T) {
 	model := PreviewModel(118, 36)
 	panel := model.panel("TEST", "one\ntwo", 34, 10, true)

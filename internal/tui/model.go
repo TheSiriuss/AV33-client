@@ -487,7 +487,7 @@ func (m Model) renderWorkspace(width, height int) string {
 		" ",
 		m.panel("PROTOCOLS", m.renderProtocols(), protocolWidth, remaining, m.focus == focusProtocols),
 		" ",
-		m.panel("CONNECTION", m.renderSession(), connectionWidth, remaining, m.focus == focusActions),
+		m.panel("CONNECTION", m.renderSession(connectionWidth-4), connectionWidth, remaining, m.focus == focusActions),
 	)
 	return lipgloss.JoinVertical(lipgloss.Left, access, "", columns)
 }
@@ -499,15 +499,12 @@ func (m Model) renderAccessSummary(width int) string {
 		devices = fmt.Sprintf("%d / %d", m.join.Invite.DeviceCount, m.join.Invite.MaxDevices)
 	}
 	key := m.keyInput.Value()
-	var content string
-	if width < 88 {
-		content = labelStyle().Render("KEY  ") + valueStyle().Render(key) + "\n" +
-			mutedStyle().Render("ACCESS  ") + valueStyle().Render(access) +
-			mutedStyle().Render("  |  DEVICES  ") + valueStyle().Render(devices)
-	} else {
-		content = labelStyle().Render("KEY  ") + valueStyle().Render(clampText(key, maxInt(12, width/3))) +
-			mutedStyle().Render("  |  ACCESS  ") + valueStyle().Render(access) +
-			mutedStyle().Render("  |  DEVICES  ") + valueStyle().Render(devices)
+	keyLine := labelStyle().Render("KEY  ") + valueStyle().Render(key)
+	detailsLine := mutedStyle().Render("ACCESS  ") + valueStyle().Render(access) +
+		mutedStyle().Render("  |  DEVICES  ") + valueStyle().Render(devices)
+	content := keyLine + mutedStyle().Render("  |  ") + detailsLine
+	if lipgloss.Width(content) > width {
+		content = keyLine + "\n" + detailsLine
 	}
 	rule := horizontalRule(width, colorBorder)
 	return lipgloss.JoinVertical(
@@ -686,7 +683,8 @@ func (m Model) renderProtocols() string {
 	return strings.Join(rows, "\n")
 }
 
-func (m Model) renderSession() string {
+func (m Model) renderSession(contentWidth int) string {
+	contentWidth = maxInt(12, contentWidth)
 	server := m.selectedServer()
 	protocol := "--"
 	if profile, ok := m.selectedProfile(); ok {
@@ -724,17 +722,17 @@ func (m Model) renderSession() string {
 	}
 	if m.notice != "" {
 		lines = append(lines, "")
-		lines = append(lines, wrapStyled(m.notice, 54, lipgloss.NewStyle().Foreground(colorAccent))...)
+		lines = append(lines, wrapStyled(m.notice, contentWidth, lipgloss.NewStyle().Foreground(colorAccent))...)
 	}
 	if m.errorText != "" {
 		lines = append(lines, "", labelStyle().Render("ERROR"))
-		lines = append(lines, wrapStyled(m.errorText, 54, lipgloss.NewStyle().Foreground(colorBad))...)
+		lines = append(lines, wrapStyled(m.errorText, contentWidth, lipgloss.NewStyle().Foreground(colorBad))...)
 	}
 	if len(m.logs) > 0 {
 		lines = append(lines, "", labelStyle().Render("LAST EVENTS"))
 		start := maxInt(0, len(m.logs)-5)
 		for _, line := range m.logs[start:] {
-			lines = append(lines, mutedStyle().Render(clampText(strings.TrimSpace(line), 54)))
+			lines = append(lines, mutedStyle().Render(clampText(strings.TrimSpace(line), contentWidth)))
 		}
 	}
 	return strings.Join(lines, "\n")
