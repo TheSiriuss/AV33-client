@@ -1,0 +1,4 @@
+﻿dist/
+internal/corebundle/assets/*
+!internal/corebundle/assets/.gitignore
+desktop-iced/target/

@@ -1,0 +1,210 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>AV33 Engraved Atlas Preview</title>
+  <style>
+    * { box-sizing: border-box; }
+    html, body { width: 100%; height: 100%; margin: 0; overflow: hidden; }
+    body { color: #f5ead0; background: #1b2723; font-family: "Segoe UI", sans-serif; }
+    .viewport {
+      position: absolute;
+      inset: 0;
+      overflow: hidden;
+      background:
+        repeating-linear-gradient(7deg, transparent 0 13px, #4d3c220b 14px 15px),
+        #dec68f;
+    }
+    .frame, .frame::after {
+      position: absolute;
+      z-index: 6;
+      content: "";
+      pointer-events: none;
+      inset: 7px;
+      border: 2px solid rgb(54 45 31 / 74%);
+    }
+    .frame::after { inset: 4px; border-width: 1px; }
+    .corner {
+      position: absolute;
+      z-index: 7;
+      width: 82px;
+      opacity: .74;
+      pointer-events: none;
+    }
+    .corner.tl { left: 9px; top: 9px; }
+    .corner.tr { right: 9px; top: 9px; transform: scaleX(-1); }
+    .corner.bl { left: 9px; bottom: 9px; transform: scaleY(-1); }
+    .corner.br { right: 9px; bottom: 9px; transform: scale(-1); }
+    .atlas-title {
+      position: absolute;
+      z-index: 8;
+      left: 50%;
+      top: 25px;
+      min-width: 390px;
+      padding: 10px 34px;
+      color: #332b1e;
+      border: 1px solid #5e4d32;
+      background: rgb(232 211 163 / 86%);
+      text-align: center;
+      transform: translateX(-50%);
+      font: 600 25px/1 Georgia, serif;
+    }
+    .atlas-title small {
+      display: block;
+      margin-top: 7px;
+      color: #715e3c;
+      font: 11px/1.2 "Segoe UI", sans-serif;
+    }
+    .strip {
+      position: absolute;
+      top: 145px;
+      left: -410px;
+      display: flex;
+      width: max-content;
+    }
+    .map-copy { position: relative; flex: 0 0 1000px; width: 1000px; height: 430px; }
+    .world-map { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
+    .world-map path { fill: #bea162; stroke: #3c3426; stroke-width: .72; }
+    .world-map path[aria-label="Antarctica"] { display: none; }
+    .glyph {
+      position: absolute;
+      z-index: 3;
+      max-height: 100px;
+      transform: translate(-50%, -50%);
+      opacity: var(--opacity);
+      pointer-events: none;
+    }
+    .fiber {
+      position: absolute;
+      z-index: 2;
+      width: var(--w);
+      height: 1px;
+      background: rgb(72 56 31 / 11%);
+      transform: rotate(var(--r));
+    }
+    .marker {
+      position: absolute;
+      z-index: 5;
+      width: 12px;
+      height: 12px;
+      border: 2px solid #fff8e7;
+      border-radius: 50%;
+      background: #2e9a69;
+      box-shadow: 0 0 0 8px rgb(46 154 105 / 22%);
+      transform: translate(-50%, -50%);
+    }
+    .marker.selected { box-shadow: 0 0 0 12px rgb(46 154 105 / 24%); }
+    .legend {
+      position: absolute;
+      right: 28px;
+      bottom: 26px;
+      z-index: 9;
+      width: 250px;
+      padding: 18px;
+      border: 1px solid #987b4f;
+      border-radius: 7px;
+      background: rgb(27 39 35 / 96%);
+    }
+    .legend strong { display: block; font: 600 17px/1.2 Georgia, serif; }
+    .legend span { display: block; margin-top: 6px; color: #d8c9a6; font-size: 12px; }
+  </style>
+</head>
+<body>
+  <main class="viewport">
+    <div class="frame"></div>
+    <img class="corner tl" src="ornate-corner.svg" alt="">
+    <img class="corner tr" src="ornate-corner.svg" alt="">
+    <img class="corner bl" src="ornate-corner.svg" alt="">
+    <img class="corner br" src="ornate-corner.svg" alt="">
+    <div class="atlas-title">AV33 SEA ATLAS<small>drag and zoom the continuous world chart</small></div>
+    <div class="strip" id="strip"></div>
+    <div class="legend">
+      <strong>Helsinki 1Gbit</strong>
+      <span>29 ms · VLESS REALITY · connected</span>
+    </div>
+  </main>
+  <script>
+    const placements = [
+      ["longship.svg", 402.8, 133.3, 76, .76],
+      ["merchant-cog.svg", 700, 313.9, 64, .64],
+      ["knarr.svg", 458.3, 80.6, 38, .66],
+      ["drakkar.svg", 188.9, 258.3, 122, .82],
+      ["sea-serpent.svg", 83.3, 183.3, 75, .62],
+      ["kraken.svg", 450, 344.4, 70, .58],
+      ["whale.svg", 133.3, 350, 72, .60],
+      ["compass-rose.svg", 755.6, 355.6, 64, .58],
+      ["wave-cluster.svg", 27.8, 116.7, 36, .18],
+      ["wave-cluster.svg", 97.2, 227.8, 44, .22],
+      ["wave-cluster.svg", 172.2, 286.1, 34, .17],
+      ["wave-cluster.svg", 63.9, 333.3, 48, .21],
+      ["wave-cluster.svg", 177.8, 380.6, 39, .18],
+      ["wave-cluster.svg", 302.8, 97.2, 33, .17],
+      ["wave-cluster.svg", 430.6, 169.4, 45, .22],
+      ["wave-cluster.svg", 355.6, 227.8, 31, .16],
+      ["wave-cluster.svg", 405.6, 294.4, 42, .20],
+      ["wave-cluster.svg", 463.9, 391.7, 37, .17],
+      ["wave-cluster.svg", 619.4, 227.8, 30, .16],
+      ["wave-cluster.svg", 691.7, 272.2, 45, .21],
+      ["wave-cluster.svg", 780.6, 330.6, 33, .17],
+      ["wave-cluster.svg", 850, 369.4, 48, .20],
+      ["wave-cluster.svg", 938.9, 141.7, 36, .18],
+      ["wave-cluster.svg", 927.8, 283.3, 41, .20],
+      ["wave-cluster.svg", 80.6, 400, 34, .15],
+      ["wave-cluster.svg", 308.3, 402.8, 43, .18],
+      ["wave-cluster.svg", 566.7, 400, 36, .16],
+      ["wave-cluster.svg", 886.1, 400, 44, .18],
+      ["wave-cluster.svg", 116.7, 144.4, 35, .18],
+      ["wave-cluster.svg", 11.1, 300, 28, .15],
+      ["wave-cluster.svg", 244.4, 341.7, 38, .19],
+      ["wave-cluster.svg", 366.7, 125, 29, .15],
+      ["wave-cluster.svg", 477.8, 241.7, 27, .14],
+      ["wave-cluster.svg", 644.4, 316.7, 39, .18],
+      ["wave-cluster.svg", 672.2, 211.1, 31, .16],
+      ["wave-cluster.svg", 747.2, 227.8, 34, .17],
+      ["wave-cluster.svg", 805.6, 300, 36, .18],
+      ["wave-cluster.svg", 988.9, 200, 30, .16]
+    ];
+    const markers = [[499.6, 107, false], [569.3, 82.9, true]];
+
+    async function start() {
+      const raw = await fetch("../../../internal/appserver/static/index.html").then(response => response.text());
+      const source = new DOMParser().parseFromString(raw, "text/html").querySelector(".world-map");
+      const strip = document.getElementById("strip");
+      for (let index = 0; index < 3; index++) {
+        const copy = document.createElement("section");
+        copy.className = "map-copy";
+        copy.append(source.cloneNode(true));
+        for (let fiber = 0; fiber < 150; fiber++) {
+          const line = document.createElement("i");
+          line.className = "fiber";
+          line.style.left = `${(fiber * 73 + 19) % 997}px`;
+          line.style.top = `${(fiber * 47 + 31) % 421}px`;
+          line.style.setProperty("--w", `${3 + (fiber * 17) % 9}px`);
+          line.style.setProperty("--r", `${fiber % 3 - 1}deg`);
+          copy.append(line);
+        }
+        for (const [src, x, y, width, opacity] of placements) {
+          const glyph = document.createElement("img");
+          glyph.className = "glyph";
+          glyph.src = src;
+          glyph.style.left = `${x}px`;
+          glyph.style.top = `${y}px`;
+          glyph.style.width = `${width}px`;
+          glyph.style.setProperty("--opacity", opacity);
+          copy.append(glyph);
+        }
+        for (const [x, y, selected] of markers) {
+          const marker = document.createElement("div");
+          marker.className = `marker${selected ? " selected" : ""}`;
+          marker.style.left = `${x}px`;
+          marker.style.top = `${y}px`;
+          copy.append(marker);
+        }
+        strip.append(copy);
+      }
+    }
+    start();
+  </script>
+</body>
+</html>
