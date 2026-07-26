@@ -46,6 +46,7 @@ cp "$binary" "$release/$asset"
   sha256sum "$asset" >"$asset.sha256"
   gzip -9 -c "$asset" >"$asset.gz"
   sha256sum "$asset.gz" >"$asset.gz.sha256"
+  wc -c <"$asset.gz" | tr -d '[:space:]' >"$asset.gz.size"
 })
 
 old="$install_dir/av33-tui"
@@ -77,7 +78,7 @@ tail -c 4096 "$old" | grep -aF "$key" >/dev/null || {
   exit 4
 }
 
-rm "$release/$asset" "$release/$asset.gz" "$release/$asset.gz.sha256"
+rm "$release/$asset" "$release/$asset.gz" "$release/$asset.gz.sha256" "$release/$asset.gz.size"
 second_install=$(
   AV33_RELEASE_BASE="file://$release" \
   AV33_INSTALL_DIR="$install_dir" \

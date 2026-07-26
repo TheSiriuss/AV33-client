@@ -122,6 +122,10 @@ fi
 
 gzip -9 -n -c "$tui_output" >"$tui_output.gz"
 gzip -9 -n -c "$cli_output" >"$cli_output.gz"
+wc -c <"$tui_output.gz" | tr -d '[:space:]' >"$tui_output.gz.size"
+printf '\n' >>"$tui_output.gz.size"
+wc -c <"$cli_output.gz" | tr -d '[:space:]' >"$cli_output.gz.size"
+printf '\n' >>"$cli_output.gz.size"
 if command -v sha256sum >/dev/null 2>&1; then
   (cd "$out_dir" && sha256sum "$(basename "$tui_output").gz" >"$(basename "$tui_output").gz.sha256")
   (cd "$out_dir" && sha256sum "$(basename "$cli_output").gz" >"$(basename "$cli_output").gz.sha256")

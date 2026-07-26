@@ -63,23 +63,41 @@ download_payload() {
   source_url=$1
   destination=$2
   label=$3
-  printf 'Downloading %s...\n' "$label"
-  if command -v curl >/dev/null 2>&1; then
-    if [ "${AV33_INSTALL_QUIET:-0}" = "1" ]; then
-      curl -fsSL --retry 4 --retry-delay 1 --connect-timeout 15 "$source_url" -o "$destination"
-    else
-      curl -fL --progress-bar --retry 4 --retry-delay 1 --connect-timeout 15 "$source_url" -o "$destination"
-    fi
-  elif command -v wget >/dev/null 2>&1; then
-    if [ "${AV33_INSTALL_QUIET:-0}" = "1" ]; then
-      wget -q -O "$destination" "$source_url"
-    else
-      wget -O "$destination" "$source_url"
-    fi
-  else
-    printf '%s\n' "Install curl or wget and run the installer again." >&2
-    exit 1
+  expected_size=${4:-0}
+  case "$expected_size" in
+    ''|*[!0-9]*) expected_size=0 ;;
+  esac
+
+  if [ "${AV33_INSTALL_QUIET:-0}" = "1" ]; then
+    download_quiet "$source_url" "$destination"
+    return
   fi
+
+  printf '[2/4] Downloading %s:   0%%' "$label" >&2
+  download_quiet "$source_url" "$destination" &
+  download_pid=$!
+  last_percent=-1
+  while kill -0 "$download_pid" 2>/dev/null; do
+    downloaded=0
+    if [ -f "$destination" ]; then
+      downloaded=$(wc -c <"$destination" | tr -d '[:space:]')
+    fi
+    percent=0
+    if [ "$expected_size" -gt 0 ]; then
+      percent=$((downloaded * 100 / expected_size))
+      [ "$percent" -lt 100 ] || percent=99
+    fi
+    if [ "$percent" -ne "$last_percent" ]; then
+      printf '\r[2/4] Downloading %s: %3d%%' "$label" "$percent" >&2
+      last_percent=$percent
+    fi
+    sleep 1
+  done
+  if ! wait "$download_pid"; then
+    printf '\nAV33 download failed for %s.\n' "$label" >&2
+    return 1
+  fi
+  printf '\r[2/4] Downloading %s: 100%%\n' "$label" >&2
 }
 
 sha256_file() {
@@ -164,6 +182,7 @@ install_asset() {
   asset=$1
   target=$2
   checksum="$work/$asset.sha256"
+  printf '[1/4] Checking %s...\n' "$asset" >&2
   download_quiet "$release_base/$asset.sha256" "$checksum"
   expected=$(awk 'NR == 1 { print $1 }' "$checksum" | tr 'A-F' 'a-f')
   if [ "${#expected}" -ne 64 ]; then
@@ -171,16 +190,21 @@ install_asset() {
     exit 1
   fi
   if installed_matches "$target" "$expected"; then
-    printf 'AV33 is already current: %s\n' "$target"
+    printf '[OK] AV33 is already current: %s\n' "$target"
     return 0
   fi
 
   compressed="$work/$asset.gz"
   compressed_checksum="$work/$asset.gz.sha256"
+  compressed_size_file="$work/$asset.gz.size"
   if command -v gzip >/dev/null 2>&1 &&
     download_quiet "$release_base/$asset.gz.sha256" "$compressed_checksum" 2>/dev/null; then
     compressed_expected=$(awk 'NR == 1 { print $1 }' "$compressed_checksum" | tr 'A-F' 'a-f')
-    download_payload "$release_base/$asset.gz" "$compressed" "$asset (compressed)"
+    compressed_size=0
+    if download_quiet "$release_base/$asset.gz.size" "$compressed_size_file" 2>/dev/null; then
+      compressed_size=$(awk 'NR == 1 { print $1 }' "$compressed_size_file")
+    fi
+    download_payload "$release_base/$asset.gz" "$compressed" "$asset" "$compressed_size"
     compressed_actual=$(sha256_file "$compressed")
     if [ "$compressed_actual" != "$compressed_expected" ]; then
       printf 'AV33 compressed checksum verification failed for %s.\n' "$asset" >&2
@@ -188,9 +212,10 @@ install_asset() {
     fi
     gzip -dc "$compressed" >"$work/$asset"
   else
-    download_payload "$release_base/$asset" "$work/$asset" "$asset"
+    download_payload "$release_base/$asset" "$work/$asset" "$asset" 0
   fi
 
+  printf '[3/4] Verifying %s...\n' "$asset" >&2
   actual=$(sha256_file "$work/$asset")
   if [ "$actual" != "$expected" ]; then
     printf 'AV33 checksum verification failed for %s.\n' "$asset" >&2
@@ -198,6 +223,7 @@ install_asset() {
   fi
   chmod 755 "$work/$asset"
   preserve_embedded_state "$target" "$work/$asset"
+  printf '[4/4] Installing %s...\n' "$asset" >&2
   if [ "$(id -u)" -eq 0 ]; then
     mkdir -p "$install_dir"
     install -m 0755 "$work/$asset" "$target"
